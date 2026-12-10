@@ -759,7 +759,8 @@ function initFirebaseByUrl(rawUrl, showAlert) {
       }
       firebase.initializeApp(firebaseConfig);
     } else if (apiKey && !firebase.app().options.apiKey) {
-      setFirebaseStatus(false, 'Firebase đã được khởi tạo trong phiên này khi chưa có API Key. Hãy tải lại trang sau khi lưu cấu hình.');
+      setFirebaseStatus(false, 'Phiên này đã khởi tạo Firebase trước khi có Web API Key. Hãy lưu cấu hình rồi tải lại trang để bật đăng nhập.');
+      return false;
     }
     fbRootRef = firebase.database().refFromURL(dbUrl);
     if (apiKey && firebase.auth) {
@@ -777,8 +778,12 @@ function initFirebaseByUrl(rawUrl, showAlert) {
     }
     fbRepoRef = fbRootRef.child('thpt_tin_kho_de');
     fbSubRef = fbRootRef.child('thpt_tin_submissions');
-    setFirebaseStatus(true, 'Đã kết nối Firebase (' + projId + ')');
-    if (showAlert) alert('Đã kết nối Firebase thành công (' + dbUrl + ')!');
+    setFirebaseStatus(true, apiKey
+      ? 'Đã kết nối Firebase (' + projId + '); cần đăng nhập giáo viên để thao tác dữ liệu.'
+      : 'Đã khởi tạo Realtime Database (' + projId + '); chưa có Web API Key nên chưa bật đăng nhập.');
+    if (showAlert) alert(apiKey
+      ? 'Đã khởi tạo Firebase. Hãy đăng nhập giáo viên trước khi thao tác dữ liệu.'
+      : 'Đã khởi tạo Firebase Database. Muốn đăng nhập giáo viên, hãy nhập Web API Key rồi tải lại trang.');
     return true;
   } catch (err) {
     setFirebaseStatus(false, 'Lỗi kết nối Firebase: ' + err.message);
@@ -794,7 +799,12 @@ async function teacherFirebaseSignIn() {
   var dbUrl = normalizeFirebaseUrl(document.getElementById('fb-database-url').value || safeGetStorage('thpt_tin_fb_url') || '');
   if (!email || !password) { alert('Nhập email và mật khẩu tài khoản giáo viên.'); return; }
   if (!apiKey || !dbUrl) { alert('Cần nhập Firebase Database URL và Web API Key, sau đó bấm Kết nối ngay.'); return; }
-  if (!firebase.auth || !fbAuth) { alert('Firebase Authentication chưa sẵn sàng. Hãy tải lại trang sau khi lưu cấu hình.'); return; }
+  if (!firebase.auth || !fbAuth) {
+    safeSetStorage('thpt_tin_fb_api_key', apiKey);
+    safeSetStorage('thpt_tin_fb_url', dbUrl);
+    alert('Đã lưu cấu hình. Hãy tải lại trang, kết nối Firebase rồi đăng nhập giáo viên.');
+    return;
+  }
   try {
     await fbAuth.signInWithEmailAndPassword(email, password);
     document.getElementById('fb-teacher-password').value = '';
