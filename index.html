@@ -9,6 +9,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
     body { font-family: 'Inter', sans-serif; background-color: #f1f5f9; }
@@ -296,6 +297,26 @@
             </button>
           </div>
           <p id="repo-fb-msg" class="text-xs text-slate-600">Chưa kết nối Firebase — đang lưu cục bộ trên trình duyệt.</p>
+          <div class="border-t border-slate-200 pt-3 mt-3 space-y-2">
+            <label class="block text-xs font-bold uppercase text-slate-700">Firebase Web API Key (dùng cho đăng nhập)</label>
+            <input type="password" id="fb-api-key" autocomplete="off" placeholder="Dán apiKey trong Firebase Project settings > Your apps" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white" />
+            <p class="text-[11px] text-slate-500">API Key là cấu hình ứng dụng web, không phải mật khẩu. Không nhập mật khẩu tài khoản ở đây.</p>
+            <div class="flex flex-col sm:flex-row gap-2 sm:items-end">
+              <div class="flex-1">
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Email giáo viên</label>
+                <input type="email" id="fb-teacher-email" autocomplete="username" placeholder="email giáo viên" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white" />
+              </div>
+              <div class="flex-1">
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Mật khẩu</label>
+                <input type="password" id="fb-teacher-password" autocomplete="current-password" placeholder="Mật khẩu Firebase Auth" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white" />
+              </div>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" onclick="teacherFirebaseSignIn()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg">Đăng nhập giáo viên</button>
+              <button type="button" onclick="teacherFirebaseSignOut()" class="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold rounded-lg">Đăng xuất</button>
+            </div>
+            <p id="fb-auth-status" class="text-xs text-slate-600">Chưa xác thực tài khoản giáo viên.</p>
+          </div>
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -668,6 +689,9 @@ var fbRootRef = null;
 var fbRepoRef = null;
 var fbSubRef = null;
 var fbConnected = false;
+var fbAuth = null;
+var fbCurrentUser = null;
+var fbAuthReady = false;
 var isStudentPortalMode = false;
 
 function safeGetStorage(key) {
@@ -726,10 +750,31 @@ function initFirebaseByUrl(rawUrl, showAlert) {
   }
   var projId = extractProjectIdFromUrl(dbUrl);
   try {
+    var apiKey = (safeGetStorage('thpt_tin_fb_api_key') || '').trim();
     if (!firebase.apps.length) {
-      firebase.initializeApp({ databaseURL: dbUrl, projectId: projId });
+      var firebaseConfig = { databaseURL: dbUrl, projectId: projId };
+      if (apiKey) {
+        firebaseConfig.apiKey = apiKey;
+        firebaseConfig.authDomain = projId + '.firebaseapp.com';
+      }
+      firebase.initializeApp(firebaseConfig);
+    } else if (apiKey && !firebase.app().options.apiKey) {
+      setFirebaseStatus(false, 'Firebase đã được khởi tạo trong phiên này khi chưa có API Key. Hãy tải lại trang sau khi lưu cấu hình.');
     }
     fbRootRef = firebase.database().refFromURL(dbUrl);
+    if (apiKey && firebase.auth) {
+      fbAuth = firebase.auth();
+      if (!fbAuthReady) {
+        fbAuthReady = true;
+        fbAuth.onAuthStateChanged(function(user) {
+          fbCurrentUser = user || null;
+          var status = document.getElementById('fb-auth-status');
+          if (status) status.innerText = user
+            ? 'Đã đăng nhập: ' + (user.email || user.uid) + ' | UID: ' + user.uid
+            : 'Chưa xác thực tài khoản giáo viên.';
+        });
+      }
+    }
     fbRepoRef = fbRootRef.child('thpt_tin_kho_de');
     fbSubRef = fbRootRef.child('thpt_tin_submissions');
     setFirebaseStatus(true, 'Đã kết nối Firebase (' + projId + ')');
@@ -742,12 +787,46 @@ function initFirebaseByUrl(rawUrl, showAlert) {
   }
 }
 
+async function teacherFirebaseSignIn() {
+  var email = (document.getElementById('fb-teacher-email').value || '').trim();
+  var password = document.getElementById('fb-teacher-password').value || '';
+  var apiKey = (document.getElementById('fb-api-key').value || '').trim();
+  var dbUrl = normalizeFirebaseUrl(document.getElementById('fb-database-url').value || safeGetStorage('thpt_tin_fb_url') || '');
+  if (!email || !password) { alert('Nhập email và mật khẩu tài khoản giáo viên.'); return; }
+  if (!apiKey || !dbUrl) { alert('Cần nhập Firebase Database URL và Web API Key, sau đó bấm Kết nối ngay.'); return; }
+  if (!firebase.auth || !fbAuth) { alert('Firebase Authentication chưa sẵn sàng. Hãy tải lại trang sau khi lưu cấu hình.'); return; }
+  try {
+    await fbAuth.signInWithEmailAndPassword(email, password);
+    document.getElementById('fb-teacher-password').value = '';
+    var status = document.getElementById('fb-auth-status');
+    if (status) status.innerText = 'Đăng nhập thành công. UID: ' + fbAuth.currentUser.uid;
+  } catch (err) {
+    alert('Không đăng nhập được: ' + (err.message || err));
+  }
+}
+
+async function teacherFirebaseSignOut() {
+  if (!fbAuth) { alert('Firebase Authentication chưa được khởi tạo.'); return; }
+  try {
+    await fbAuth.signOut();
+    fbCurrentUser = null;
+    var status = document.getElementById('fb-auth-status');
+    if (status) status.innerText = 'Đã đăng xuất tài khoản giáo viên.';
+  } catch (err) {
+    alert('Không đăng xuất được: ' + (err.message || err));
+  }
+}
+
 function saveAndConnectFirebase() {
   var rawUrl = (document.getElementById('fb-database-url').value || '').trim();
   if (!rawUrl) { alert('Vui lòng dán link Firebase của bạn vào ô nhập!'); return; }
   var norm = normalizeFirebaseUrl(rawUrl);
   document.getElementById('fb-database-url').value = norm;
   safeSetStorage('thpt_tin_fb_url', norm);
+  var apiKeyInput = document.getElementById('fb-api-key');
+  if (apiKeyInput && apiKeyInput.value.trim()) {
+    safeSetStorage('thpt_tin_fb_api_key', apiKeyInput.value.trim());
+  }
   if (initFirebaseByUrl(norm, true)) {
     syncRepoFromFirebase(false);
     syncSubmissionsFromFirebase();
@@ -1100,10 +1179,12 @@ function loadSavedSettings() {
   var model = safeGetStorage('gemini_model') || 'gemini-3.5-flash-lite';
   var webhook = safeGetStorage('gsheet_webhook') || '';
   var fbUrl = safeGetStorage('thpt_tin_fb_url') || '';
+  var fbApiKey = safeGetStorage('thpt_tin_fb_api_key') || '';
   var keyInput = document.getElementById('gemini-api-key');
   var modelSelect = document.getElementById('gemini-model');
   var hookInput = document.getElementById('gsheet-webhook');
   var fbInput = document.getElementById('fb-database-url');
+  var fbApiInput = document.getElementById('fb-api-key');
   if (keyInput) keyInput.value = key;
   if (modelSelect) {
     var exists = false;
@@ -1114,6 +1195,7 @@ function loadSavedSettings() {
   }
   if (hookInput) hookInput.value = webhook;
   if (fbInput) fbInput.value = fbUrl;
+  if (fbApiInput) fbApiInput.value = fbApiKey;
   return fbUrl;
 }
 
